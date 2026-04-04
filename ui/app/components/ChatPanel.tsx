@@ -39,8 +39,8 @@ export default function ChatPanel({
   };
 
   return (
-    <div className="w-1/2 flex flex-col bg-chat-bg">
-      <div className="border-b border-border px-6 py-3 shrink-0">
+    <div className="w-full flex flex-col bg-chat-bg">
+      <div className="border-b border-border px-4 md:px-6 py-3 shrink-0 hidden md:block">
         <h2 className="text-sm font-bold">{characterName}との対話</h2>
         <p className="text-xs text-accent-light mt-0.5">
           本文を選択して質問することもできます
@@ -102,7 +102,7 @@ export default function ChatPanel({
           </div>
         ))}
 
-        {loading && (
+        {loading && messages[messages.length - 1]?.content === "" && (
           <div className="flex justify-start">
             <div className="bg-white border border-border rounded-2xl px-4 py-2.5 text-sm">
               <span className="text-xs font-bold text-accent block mb-1">

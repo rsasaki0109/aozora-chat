@@ -71,7 +71,7 @@ export default function TextPanel({
   return (
     <div
       ref={containerRef}
-      className="w-1/2 border-r border-border overflow-y-auto p-8"
+      className="w-full md:border-r border-border overflow-y-auto p-4 md:p-8"
       onMouseUp={handleMouseUp}
     >
       <div className="max-w-2xl mx-auto">

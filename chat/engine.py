@@ -1,10 +1,21 @@
-"""LLMチャットエンジン（Ollama使用）"""
+"""LLMチャットエンジン（Ollama使用・ストリーミング対応）"""
+from collections.abc import Generator
 from openai import OpenAI
 from characters.kokoro import CHARACTERS
 from rag.search import RAGSearch
 
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
-CHAT_MODEL = "gemma3:4b"
+
+DEFAULT_MODEL = "gemma4"
+
+AVAILABLE_MODELS = [
+    {"id": "gemma4", "name": "Gemma 4", "description": "推奨・高性能"},
+    {"id": "gemma4:12b", "name": "Gemma 4 12B", "description": "高性能"},
+    {"id": "gemma4:27b", "name": "Gemma 4 27B", "description": "最高性能"},
+    {"id": "gemma3:4b", "name": "Gemma 3 4B", "description": "軽量・高速"},
+    {"id": "qwen3:8b", "name": "Qwen 3 8B", "description": "日本語強"},
+    {"id": "qwen3.5:7b", "name": "Qwen 3.5 7B", "description": "最新・バランス型"},
+]
 
 
 class ChatEngine:
@@ -12,17 +23,17 @@ class ChatEngine:
         self.client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
         self.rag = RAGSearch()
 
-    def chat(
+    def _build_messages(
         self,
         character_id: str,
         user_message: str,
         current_chunk_id: int | None = None,
         selected_text: str | None = None,
         history: list[dict] | None = None,
-    ) -> str:
+    ) -> tuple[list[dict] | None, str | None]:
         character = CHARACTERS.get(character_id)
         if not character:
-            return f"キャラクター '{character_id}' が見つかりません。"
+            return None, f"キャラクター '{character_id}' が見つかりません。"
 
         search_query = user_message
         if selected_text:
@@ -58,11 +69,73 @@ class ChatEngine:
             messages.extend(history[-10:])
         messages.append({"role": "user", "content": user_message})
 
+        return messages, None
+
+    def chat(
+        self,
+        character_id: str,
+        user_message: str,
+        current_chunk_id: int | None = None,
+        selected_text: str | None = None,
+        history: list[dict] | None = None,
+        model: str | None = None,
+    ) -> str:
+        messages, error = self._build_messages(
+            character_id, user_message, current_chunk_id, selected_text, history
+        )
+        if error:
+            return error
+
         response = self.client.chat.completions.create(
-            model=CHAT_MODEL,
+            model=model or DEFAULT_MODEL,
             messages=messages,
             temperature=0.8,
             max_tokens=1000,
         )
 
         return response.choices[0].message.content
+
+    def chat_stream(
+        self,
+        character_id: str,
+        user_message: str,
+        current_chunk_id: int | None = None,
+        selected_text: str | None = None,
+        history: list[dict] | None = None,
+        model: str | None = None,
+    ) -> Generator[str, None, None]:
+        messages, error = self._build_messages(
+            character_id, user_message, current_chunk_id, selected_text, history
+        )
+        if error:
+            yield error
+            return
+
+        stream = self.client.chat.completions.create(
+            model=model or DEFAULT_MODEL,
+            messages=messages,
+            temperature=0.8,
+            max_tokens=1000,
+            stream=True,
+        )
+
+        for chunk in stream:
+            if chunk.choices and chunk.choices[0].delta.content:
+                yield chunk.choices[0].delta.content
+
+    def get_available_models(self) -> list[dict]:
+        """Ollamaにインストール済みのモデルと利用可能モデル一覧を返す。"""
+        try:
+            import httpx
+            res = httpx.get(f"http://localhost:11434/api/tags", timeout=5)
+            installed = {m["name"] for m in res.json().get("models", [])}
+        except Exception:
+            installed = set()
+
+        result = []
+        for m in AVAILABLE_MODELS:
+            result.append({
+                **m,
+                "installed": m["id"] in installed or f"{m['id']}:latest" in installed,
+            })
+        return result

@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 
 test.describe("API連携", () => {
+  test.setTimeout(60000);
   test("テキストAPIが正しいデータを返す", async ({ request }) => {
     const res = await request.get("http://localhost:8000/api/text");
     expect(res.ok()).toBeTruthy();
@@ -92,6 +93,31 @@ test.describe("API連携", () => {
     expect(res.ok()).toBeTruthy();
     const data = await res.json();
     expect(data.response.length).toBeGreaterThan(0);
+  });
+
+  test("モデルAPIがモデル一覧を返す", async ({ request }) => {
+    const res = await request.get("http://localhost:8000/api/models");
+    expect(res.ok()).toBeTruthy();
+    const data = await res.json();
+    expect(data.models.length).toBeGreaterThan(0);
+    for (const model of data.models) {
+      expect(model).toHaveProperty("id");
+      expect(model).toHaveProperty("name");
+      expect(model).toHaveProperty("installed");
+    }
+  });
+
+  test("ストリーミングチャットAPIが応答を返す", async ({ request }) => {
+    const res = await request.post("http://localhost:8000/api/chat/stream", {
+      data: {
+        character_id: "sensei",
+        message: "テスト",
+        current_chunk_id: 0,
+      },
+    });
+    expect(res.ok()).toBeTruthy();
+    const text = await res.text();
+    expect(text.length).toBeGreaterThan(0);
   });
 
   test("チャットAPIがhistoryを受け取れる", async ({ request }) => {
