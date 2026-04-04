@@ -1,0 +1,12 @@
+node_modules/
+.next/
+__pycache__/
+*.pyc
+.env
+.venv/
+venv/
+data/*.txt
+data/*.zip
+*.egg-info/
+dist/
+build/
