@@ -1,8 +1,9 @@
-"""LLMチャットエンジン（Ollama使用・ストリーミング対応）"""
+"""LLMチャットエンジン（Ollama使用・ストリーミング対応・事実チェック付き）"""
 from collections.abc import Generator
 from openai import OpenAI
 from characters.kokoro import CHARACTERS
 from rag.search import RAGSearch
+from chat.validator import ResponseValidator
 
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
 
@@ -22,6 +23,7 @@ class ChatEngine:
     def __init__(self):
         self.client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
         self.rag = RAGSearch()
+        self.validator = ResponseValidator()
 
     def _build_messages(
         self,
@@ -111,6 +113,9 @@ class ChatEngine:
             yield error
             return
 
+        character = CHARACTERS.get(character_id, {})
+        char_name = character.get("name", character_id)
+
         stream = self.client.chat.completions.create(
             model=model or DEFAULT_MODEL,
             messages=messages,
@@ -119,9 +124,22 @@ class ChatEngine:
             stream=True,
         )
 
+        # ストリーミングしつつ全文を蓄積
+        full_response = ""
         for chunk in stream:
             if chunk.choices and chunk.choices[0].delta.content:
-                yield chunk.choices[0].delta.content
+                token = chunk.choices[0].delta.content
+                full_response += token
+                yield token
+
+        # 事後バリデーション
+        try:
+            result = self.validator.validate(char_name, user_message, full_response)
+            if result.get("severity") == "major":
+                issues = "、".join(result.get("issues", []))
+                yield f"\n\n---\n⚠ 事実確認: この応答には作品の事実と異なる可能性がある箇所があります（{issues}）"
+        except Exception:
+            pass  # バリデーション失敗時はスキップ
 
     def get_available_models(self) -> list[dict]:
         """Ollamaにインストール済みのモデルと利用可能モデル一覧を返す。"""
