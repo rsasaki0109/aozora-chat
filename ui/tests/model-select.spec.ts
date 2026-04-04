@@ -7,25 +7,25 @@ test.describe("モデル選択", () => {
   });
 
   test("モデル選択ドロップダウンが存在する", async ({ page }) => {
-    const modelSelect = page.locator("select").first();
+    const modelSelect = page.locator("select").nth(1);
     await expect(modelSelect).toBeVisible();
   });
 
   test("インストール済みモデルがデフォルト選択されている", async ({ page }) => {
-    const modelSelect = page.locator("select").first();
+    const modelSelect = page.locator("select").nth(1);
     const value = await modelSelect.inputValue();
     expect(value.length).toBeGreaterThan(0);
   });
 
   test("複数のモデル選択肢がある", async ({ page }) => {
-    const modelSelect = page.locator("select").first();
+    const modelSelect = page.locator("select").nth(1);
     const options = modelSelect.locator("option");
     const count = await options.count();
     expect(count).toBeGreaterThanOrEqual(2);
   });
 
   test("未インストールモデルは(未DL)表示", async ({ page }) => {
-    const modelSelect = page.locator("select").first();
+    const modelSelect = page.locator("select").nth(1);
     const options = await modelSelect.locator("option").allTextContents();
     // 少なくとも1つは未DLのモデルがある（gemma4等）
     const hasUninstalled = options.some((o) => o.includes("未DL"));
@@ -46,7 +46,7 @@ test.describe("モデル選択", () => {
     await expect(page.locator("text=persist-check-ok")).toBeVisible({ timeout: 10000 });
 
     // インストール済みの別モデルに変更してもメッセージは残る
-    const modelSelect = page.locator("select").first();
+    const modelSelect = page.locator("select").nth(1);
     await modelSelect.selectOption("gemma3:4b");
     await expect(page.locator("text=persist-check-ok")).toBeVisible();
   });

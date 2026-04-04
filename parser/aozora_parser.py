@@ -15,14 +15,13 @@ def remove_aozora_meta(text: str) -> str:
     """青空文庫のメタ情報（ヘッダー・フッター・注記）を除去する。"""
     # 注記を除去
     text = re.sub(r"［＃[^］]*］", "", text)
-    # ヘッダー部分（最初の区切り線まで）を除去
+    # ヘッダー部分（最後の区切り線まで）を除去
     lines = text.split("\n")
     start = 0
     end = len(lines)
     for i, line in enumerate(lines):
         if line.strip().startswith("---") or line.strip() == "-------------------------------------------------------":
-            start = i + 1
-            break
+            start = i + 1  # 最後の区切り線を採用
     # フッター部分（「底本：」以降）を除去
     for i in range(len(lines) - 1, -1, -1):
         if lines[i].strip().startswith("底本："):
@@ -32,13 +31,23 @@ def remove_aozora_meta(text: str) -> str:
 
 
 def split_paragraphs(text: str) -> list[str]:
-    """テキストを段落に分割する。空行区切り。"""
+    """テキストを段落に分割する。空行区切り、なければ改行区切り。"""
+    # まず空行区切りを試す
     paragraphs = re.split(r"\n\s*\n", text)
     result = []
     for p in paragraphs:
         p = p.strip()
         if p and len(p) > 1:
             result.append(p)
+
+    # 段落が少なく、長い段落がある場合は改行区切りにフォールバック
+    if len(result) <= 3 and any(len(p) > 2000 for p in result):
+        result = []
+        for line in text.split("\n"):
+            line = line.strip()
+            if line and len(line) > 1:
+                result.append(line)
+
     return result
 
 
@@ -90,21 +99,21 @@ def create_chunks(paragraphs: list[str], chunk_size: int = 500, overlap: int = 5
     return chunks
 
 
-def parse_kokoro(file_path: str) -> dict:
-    """「こころ」のテキストファイルを読み込み、構造化データにする。"""
+def _read_aozora(file_path: str) -> str:
+    """青空文庫テキストファイルを読み込む（エンコーディング自動判定）。"""
     encodings = ["shift_jis", "utf-8", "euc-jp"]
-    text = None
     for enc in encodings:
         try:
             with open(file_path, "r", encoding=enc) as f:
-                text = f.read()
-            break
+                return f.read()
         except (UnicodeDecodeError, UnicodeError):
             continue
+    raise ValueError(f"Cannot decode {file_path}")
 
-    if text is None:
-        raise ValueError(f"Cannot decode {file_path}")
 
+def parse_work(file_path: str, title: str, author: str) -> dict:
+    """青空文庫テキストファイルを汎用パースする。"""
+    text = _read_aozora(file_path)
     text = remove_ruby(text)
     text = remove_aozora_meta(text)
 
@@ -118,8 +127,8 @@ def parse_kokoro(file_path: str) -> dict:
     chunks = create_chunks(all_paragraphs)
 
     return {
-        "title": "こころ",
-        "author": "夏目漱石",
+        "title": title,
+        "author": author,
         "chapters": chapters,
         "chunks": chunks,
         "total_paragraphs": len(all_paragraphs),
@@ -127,17 +136,46 @@ def parse_kokoro(file_path: str) -> dict:
     }
 
 
+def parse_kokoro(file_path: str) -> dict:
+    return parse_work(file_path, "こころ", "夏目漱石")
+
+
+def parse_melos(file_path: str) -> dict:
+    return parse_work(file_path, "走れメロス", "太宰治")
+
+
+# 作品レジストリ
+WORKS = {
+    "kokoro": {
+        "title": "こころ",
+        "author": "夏目漱石",
+        "file": "kokoro.txt",
+        "parsed": "kokoro_parsed.json",
+        "parser": parse_kokoro,
+    },
+    "melos": {
+        "title": "走れメロス",
+        "author": "太宰治",
+        "file": "melos.txt",
+        "parsed": "melos_parsed.json",
+        "parser": parse_melos,
+    },
+}
+
+
 if __name__ == "__main__":
     data_dir = os.path.join(os.path.dirname(__file__), "..", "data")
-    txt_path = os.path.join(data_dir, "kokoro.txt")
-    if not os.path.exists(txt_path):
-        print("Run data/download.py first")
-        exit(1)
 
-    result = parse_kokoro(txt_path)
-    out_path = os.path.join(data_dir, "kokoro_parsed.json")
-    with open(out_path, "w", encoding="utf-8") as f:
-        json.dump(result, f, ensure_ascii=False, indent=2)
-    print(f"Parsed: {result['total_paragraphs']} paragraphs, {result['total_chunks']} chunks")
-    print(f"Chapters: {[c['title'] for c in result['chapters']]}")
-    print(f"Saved to {out_path}")
+    for work_id, work in WORKS.items():
+        txt_path = os.path.join(data_dir, work["file"])
+        if not os.path.exists(txt_path):
+            print(f"Skip {work['title']}: {work['file']} not found")
+            continue
+
+        result = work["parser"](txt_path)
+        out_path = os.path.join(data_dir, work["parsed"])
+        with open(out_path, "w", encoding="utf-8") as f:
+            json.dump(result, f, ensure_ascii=False, indent=2)
+        print(f"{work['title']}: {result['total_paragraphs']} paragraphs, {result['total_chunks']} chunks")
+        print(f"  Chapters: {[c['title'] for c in result['chapters']]}")
+        print(f"  Saved to {out_path}")

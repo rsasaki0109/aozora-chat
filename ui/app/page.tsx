@@ -6,6 +6,12 @@ import ChatPanel from "./components/ChatPanel";
 
 const API_BASE = "http://localhost:8000";
 
+type Work = {
+  id: string;
+  title: string;
+  author: string;
+};
+
 type Paragraph = {
   id: number;
   chapter: string;
@@ -31,10 +37,12 @@ type ChatMessage = {
 };
 
 export default function Home() {
+  const [works, setWorks] = useState<Work[]>([]);
+  const [selectedWork, setSelectedWork] = useState<string>("kokoro");
   const [paragraphs, setParagraphs] = useState<Paragraph[]>([]);
   const [characters, setCharacters] = useState<Character[]>([]);
   const [models, setModels] = useState<ModelInfo[]>([]);
-  const [selectedCharacter, setSelectedCharacter] = useState<string>("sensei");
+  const [selectedCharacter, setSelectedCharacter] = useState<string>("");
   const [selectedModel, setSelectedModel] = useState<string>("");
   const [currentParagraph, setCurrentParagraph] = useState<number>(0);
   const [selectedText, setSelectedText] = useState<string>("");
@@ -45,21 +53,19 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState<"text" | "chat">("text");
   const abortRef = useRef<AbortController | null>(null);
 
+  // 初回: 作品一覧とモデル一覧を取得
   useEffect(() => {
     Promise.all([
-      fetch(`${API_BASE}/api/text`).then((r) => r.json()),
-      fetch(`${API_BASE}/api/characters`).then((r) => r.json()),
+      fetch(`${API_BASE}/api/works`).then((r) => r.json()),
       fetch(`${API_BASE}/api/models`).then((r) => r.json()),
     ])
-      .then(([textData, charData, modelData]) => {
-        setParagraphs(textData.paragraphs);
-        setCharacters(charData.characters);
+      .then(([worksData, modelData]) => {
+        setWorks(worksData.works);
         setModels(modelData.models);
-        // デフォルトはインストール済みの最初のモデル
         const installed = modelData.models.find((m: ModelInfo) => m.installed);
         if (installed) setSelectedModel(installed.id);
-        else if (modelData.models.length > 0) setSelectedModel(modelData.models[0].id);
-        setDataLoading(false);
+        else if (modelData.models.length > 0)
+          setSelectedModel(modelData.models[0].id);
       })
       .catch(() => {
         setError(
@@ -69,12 +75,39 @@ export default function Home() {
       });
   }, []);
 
+  // 作品変更時: テキストとキャラクターを取得
+  useEffect(() => {
+    if (!selectedWork) return;
+    setDataLoading(true);
+    Promise.all([
+      fetch(`${API_BASE}/api/works/${selectedWork}/text`).then((r) => r.json()),
+      fetch(`${API_BASE}/api/works/${selectedWork}/characters`).then((r) =>
+        r.json()
+      ),
+    ])
+      .then(([textData, charData]) => {
+        setParagraphs(textData.paragraphs);
+        setCharacters(charData.characters);
+        if (charData.characters.length > 0) {
+          setSelectedCharacter(charData.characters[0].id);
+        }
+        setCurrentParagraph(0);
+        setMessages([]);
+        setDataLoading(false);
+      })
+      .catch(() => {
+        setError("作品データの読み込みに失敗しました。");
+        setDataLoading(false);
+      });
+  }, [selectedWork]);
+
+  const currentWork = works.find((w) => w.id === selectedWork);
+
   const handleSendMessage = useCallback(
     async (message: string) => {
       const userMsg: ChatMessage = { role: "user", content: message };
       setMessages((prev) => [...prev, userMsg]);
       setLoading(true);
-      // モバイルではチャットタブに自動切替
       setActiveTab("chat");
 
       const controller = new AbortController();
@@ -85,6 +118,7 @@ export default function Home() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            work_id: selectedWork,
             character_id: selectedCharacter,
             message,
             current_chunk_id: currentParagraph,
@@ -98,12 +132,10 @@ export default function Home() {
           signal: controller.signal,
         });
 
-        // ストリーミング読み取り
         const reader = res.body?.getReader();
         const decoder = new TextDecoder();
         let accumulated = "";
 
-        // 空のアシスタントメッセージを追加
         setMessages((prev) => [...prev, { role: "assistant", content: "" }]);
 
         if (reader) {
@@ -138,7 +170,14 @@ export default function Home() {
         abortRef.current = null;
       }
     },
-    [selectedCharacter, selectedModel, currentParagraph, selectedText, messages]
+    [
+      selectedWork,
+      selectedCharacter,
+      selectedModel,
+      currentParagraph,
+      selectedText,
+      messages,
+    ]
   );
 
   const handleTextSelect = useCallback((text: string) => {
@@ -174,12 +213,28 @@ export default function Home() {
     <div className="h-screen flex flex-col">
       <header className="border-b border-border px-4 md:px-6 py-3 flex items-center justify-between shrink-0">
         <div className="min-w-0">
-          <h1 className="text-lg md:text-xl font-bold tracking-wide">aozora-chat</h1>
+          <h1 className="text-lg md:text-xl font-bold tracking-wide">
+            aozora-chat
+          </h1>
           <p className="text-xs text-accent-light mt-0.5 hidden sm:block">
-            夏目漱石「こころ」 - 登場人物と対話しながら読む
+            {currentWork
+              ? `${currentWork.author}「${currentWork.title}」 - 登場人物と対話しながら読む`
+              : "登場人物と対話しながら読む"}
           </p>
         </div>
         <div className="flex items-center gap-2 md:gap-3 shrink-0">
+          <select
+            value={selectedWork}
+            onChange={(e) => setSelectedWork(e.target.value)}
+            className="border border-border rounded px-2 py-1.5 text-xs bg-white"
+            title="作品"
+          >
+            {works.map((w) => (
+              <option key={w.id} value={w.id}>
+                {w.title}
+              </option>
+            ))}
+          </select>
           <select
             value={selectedModel}
             onChange={(e) => setSelectedModel(e.target.value)}
@@ -233,17 +288,22 @@ export default function Home() {
         </button>
       </div>
 
-      {/* デスクトップ: 2カラム、モバイル: タブ切替 */}
       <div className="flex flex-1 min-h-0">
-        <div className={`${activeTab === "text" ? "flex" : "hidden"} md:flex w-full md:w-1/2`}>
+        <div
+          className={`${activeTab === "text" ? "flex" : "hidden"} md:flex w-full md:w-1/2`}
+        >
           <TextPanel
             paragraphs={paragraphs}
             currentParagraph={currentParagraph}
             onParagraphChange={setCurrentParagraph}
             onTextSelect={handleTextSelect}
+            title={currentWork?.title || ""}
+            author={currentWork?.author || ""}
           />
         </div>
-        <div className={`${activeTab === "chat" ? "flex" : "hidden"} md:flex w-full md:w-1/2`}>
+        <div
+          className={`${activeTab === "chat" ? "flex" : "hidden"} md:flex w-full md:w-1/2`}
+        >
           <ChatPanel
             messages={messages}
             loading={loading}

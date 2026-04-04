@@ -1,7 +1,8 @@
-"""LLMチャットエンジン（Ollama使用・ストリーミング対応・事実チェック付き）"""
+"""LLMチャットエンジン（Ollama使用・ストリーミング対応・事実チェック付き・複数作品対応）"""
 from collections.abc import Generator
 from openai import OpenAI
-from characters.kokoro import CHARACTERS
+from characters.kokoro import CHARACTERS as KOKORO_CHARS
+from characters.melos import CHARACTERS as MELOS_CHARS
 from rag.search import RAGSearch
 from chat.validator import ResponseValidator
 
@@ -18,35 +19,53 @@ AVAILABLE_MODELS = [
     {"id": "qwen3.5:7b", "name": "Qwen 3.5 7B", "description": "最新・バランス型"},
 ]
 
+# 作品ごとのキャラクター定義
+WORK_CHARACTERS = {
+    "kokoro": KOKORO_CHARS,
+    "melos": MELOS_CHARS,
+}
+
 
 class ChatEngine:
     def __init__(self):
         self.client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
-        self.rag = RAGSearch()
+        self.rag_cache: dict[str, RAGSearch] = {}
         self.validator = ResponseValidator()
+
+    def _get_rag(self, work_id: str) -> RAGSearch:
+        if work_id not in self.rag_cache:
+            self.rag_cache[work_id] = RAGSearch(work_id)
+        return self.rag_cache[work_id]
+
+    def _get_characters(self, work_id: str) -> dict:
+        return WORK_CHARACTERS.get(work_id, {})
 
     def _build_messages(
         self,
+        work_id: str,
         character_id: str,
         user_message: str,
         current_chunk_id: int | None = None,
         selected_text: str | None = None,
         history: list[dict] | None = None,
     ) -> tuple[list[dict] | None, str | None]:
-        character = CHARACTERS.get(character_id)
+        characters = self._get_characters(work_id)
+        character = characters.get(character_id)
         if not character:
             return None, f"キャラクター '{character_id}' が見つかりません。"
+
+        rag = self._get_rag(work_id)
 
         search_query = user_message
         if selected_text:
             search_query = f"{selected_text} {user_message}"
 
-        relevant_chunks = self.rag.search(search_query, current_chunk_id, top_k=3)
+        relevant_chunks = rag.search(search_query, current_chunk_id, top_k=3)
         context_text = "\n\n---\n\n".join([c["text"] for c in relevant_chunks])
 
         position_context = ""
         if current_chunk_id is not None:
-            position_context = self.rag.get_surrounding_context(current_chunk_id)
+            position_context = rag.get_surrounding_context(current_chunk_id)
 
         system_parts = [character["system_prompt"]]
 
@@ -75,15 +94,16 @@ class ChatEngine:
 
     def chat(
         self,
-        character_id: str,
-        user_message: str,
+        work_id: str = "kokoro",
+        character_id: str = "sensei",
+        user_message: str = "",
         current_chunk_id: int | None = None,
         selected_text: str | None = None,
         history: list[dict] | None = None,
         model: str | None = None,
     ) -> str:
         messages, error = self._build_messages(
-            character_id, user_message, current_chunk_id, selected_text, history
+            work_id, character_id, user_message, current_chunk_id, selected_text, history
         )
         if error:
             return error
@@ -99,21 +119,23 @@ class ChatEngine:
 
     def chat_stream(
         self,
-        character_id: str,
-        user_message: str,
+        work_id: str = "kokoro",
+        character_id: str = "sensei",
+        user_message: str = "",
         current_chunk_id: int | None = None,
         selected_text: str | None = None,
         history: list[dict] | None = None,
         model: str | None = None,
     ) -> Generator[str, None, None]:
         messages, error = self._build_messages(
-            character_id, user_message, current_chunk_id, selected_text, history
+            work_id, character_id, user_message, current_chunk_id, selected_text, history
         )
         if error:
             yield error
             return
 
-        character = CHARACTERS.get(character_id, {})
+        characters = self._get_characters(work_id)
+        character = characters.get(character_id, {})
         char_name = character.get("name", character_id)
 
         stream = self.client.chat.completions.create(
@@ -124,7 +146,6 @@ class ChatEngine:
             stream=True,
         )
 
-        # ストリーミングしつつ全文を蓄積
         full_response = ""
         for chunk in stream:
             if chunk.choices and chunk.choices[0].delta.content:
@@ -132,20 +153,18 @@ class ChatEngine:
                 full_response += token
                 yield token
 
-        # 事後バリデーション
         try:
             result = self.validator.validate(char_name, user_message, full_response)
             if result.get("severity") == "major":
                 issues = "、".join(result.get("issues", []))
                 yield f"\n\n---\n⚠ 事実確認: この応答には作品の事実と異なる可能性がある箇所があります（{issues}）"
         except Exception:
-            pass  # バリデーション失敗時はスキップ
+            pass
 
     def get_available_models(self) -> list[dict]:
-        """Ollamaにインストール済みのモデルと利用可能モデル一覧を返す。"""
         try:
             import httpx
-            res = httpx.get(f"http://localhost:11434/api/tags", timeout=5)
+            res = httpx.get("http://localhost:11434/api/tags", timeout=5)
             installed = {m["name"] for m in res.json().get("models", [])}
         except Exception:
             installed = set()

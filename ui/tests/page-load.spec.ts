@@ -29,14 +29,14 @@ test.describe("ページ読み込み", () => {
 
   test("キャラクター選択ドロップダウンが存在する", async ({ page }) => {
     await page.goto("/");
-    // モデル選択とキャラクター選択の2つのselectがある
+    // 作品選択・モデル選択・キャラクター選択の3つのselectがある
     const selects = page.locator("select");
-    await expect(selects).toHaveCount(2);
+    await expect(selects).toHaveCount(3);
   });
 
   test("モデル選択ドロップダウンが存在する", async ({ page }) => {
     await page.goto("/");
-    const modelSelect = page.locator("select").first();
+    const modelSelect = page.locator("select").nth(1);
     await expect(modelSelect).toBeVisible();
   });
 

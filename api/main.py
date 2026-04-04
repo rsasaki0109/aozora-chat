@@ -12,11 +12,12 @@ from dotenv import load_dotenv
 
 load_dotenv(os.path.join(os.path.dirname(__file__), "..", ".env"))
 
-from characters.kokoro import CHARACTER_LIST
+from characters.kokoro import CHARACTER_LIST as KOKORO_CHARS
+from characters.melos import CHARACTER_LIST as MELOS_CHARS
 from chat.engine import ChatEngine
 from rag.search import RAGSearch
 
-app = FastAPI(title="aozora-chat API", version="0.2.0")
+app = FastAPI(title="aozora-chat API", version="0.3.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -27,18 +28,56 @@ app.add_middleware(
 )
 
 chat_engine = ChatEngine()
-rag = RAGSearch()
+
+# 作品レジストリ
+WORKS = {
+    "kokoro": {
+        "id": "kokoro",
+        "title": "こころ",
+        "author": "夏目漱石",
+        "characters": KOKORO_CHARS,
+    },
+    "melos": {
+        "id": "melos",
+        "title": "走れメロス",
+        "author": "太宰治",
+        "characters": MELOS_CHARS,
+    },
+}
 
 
+@app.get("/api/works")
+def get_works():
+    return {"works": [
+        {"id": w["id"], "title": w["title"], "author": w["author"]}
+        for w in WORKS.values()
+    ]}
+
+
+@app.get("/api/works/{work_id}/characters")
+def get_characters(work_id: str):
+    work = WORKS.get(work_id)
+    if not work:
+        return {"characters": []}
+    return {"characters": work["characters"]}
+
+
+@app.get("/api/works/{work_id}/text")
+def get_text(work_id: str):
+    rag = chat_engine._get_rag(work_id)
+    paragraphs = rag.get_all_paragraphs()
+    return {"paragraphs": paragraphs}
+
+
+# 後方互換
 @app.get("/api/characters")
-def get_characters():
-    return {"characters": CHARACTER_LIST}
+def get_characters_compat():
+    return get_characters("kokoro")
 
 
 @app.get("/api/text")
-def get_text():
-    paragraphs = rag.get_all_paragraphs()
-    return {"paragraphs": paragraphs}
+def get_text_compat():
+    return get_text("kokoro")
 
 
 @app.get("/api/models")
@@ -49,6 +88,7 @@ def get_models():
 class ChatRequest(BaseModel):
     character_id: str
     message: str
+    work_id: str = "kokoro"
     current_chunk_id: int | None = None
     selected_text: str | None = None
     history: list[dict] | None = None
@@ -58,6 +98,7 @@ class ChatRequest(BaseModel):
 @app.post("/api/chat")
 def post_chat(req: ChatRequest):
     response = chat_engine.chat(
+        work_id=req.work_id,
         character_id=req.character_id,
         user_message=req.message,
         current_chunk_id=req.current_chunk_id,
@@ -72,6 +113,7 @@ def post_chat(req: ChatRequest):
 def post_chat_stream(req: ChatRequest):
     def generate():
         for token in chat_engine.chat_stream(
+            work_id=req.work_id,
             character_id=req.character_id,
             user_message=req.message,
             current_chunk_id=req.current_chunk_id,

@@ -13,6 +13,8 @@ type Props = {
   currentParagraph: number;
   onParagraphChange: (id: number) => void;
   onTextSelect: (text: string) => void;
+  title: string;
+  author: string;
 };
 
 export default function TextPanel({
@@ -20,6 +22,8 @@ export default function TextPanel({
   currentParagraph,
   onParagraphChange,
   onTextSelect,
+  title,
+  author,
 }: Props) {
   const containerRef = useRef<HTMLDivElement>(null);
   const paragraphRefs = useRef<Map<number, HTMLElement>>(new Map());
@@ -76,10 +80,10 @@ export default function TextPanel({
     >
       <div className="max-w-2xl mx-auto">
         <h2 className="text-3xl font-bold text-center mb-2 tracking-widest">
-          こころ
+          {title}
         </h2>
         <p className="text-center text-accent-light mb-10 text-sm">
-          夏目漱石
+          {author}
         </p>
 
         {chapters.map((chapter, ci) => (

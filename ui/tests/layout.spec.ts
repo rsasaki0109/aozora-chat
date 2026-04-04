@@ -24,7 +24,7 @@ test.describe("レイアウト", () => {
   });
 
   test("モデル選択がヘッダーにある", async ({ page }) => {
-    const modelSelect = page.locator("select").first();
+    const modelSelect = page.locator("select").nth(1);
     await expect(modelSelect).toBeVisible();
   });
 

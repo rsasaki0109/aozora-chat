@@ -1,34 +1,41 @@
-"""シンプルなembedding検索によるRAG（Ollama使用）"""
+"""シンプルなembedding検索によるRAG（Ollama使用・複数作品対応）"""
 import json
 import os
 import numpy as np
 from openai import OpenAI
 
-DATA_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "kokoro_parsed.json")
-EMBEDDINGS_PATH = os.path.join(os.path.dirname(__file__), "..", "data", "embeddings.npy")
+DATA_DIR = os.path.join(os.path.dirname(__file__), "..", "data")
 
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
 EMBEDDING_MODEL = "nomic-embed-text"
 
 
 class RAGSearch:
-    def __init__(self):
+    def __init__(self, work_id: str = "kokoro"):
         self.client = OpenAI(base_url=OLLAMA_BASE_URL, api_key="ollama")
+        self.work_id = work_id
         self._load_data()
 
+    def _data_path(self) -> str:
+        return os.path.join(DATA_DIR, f"{self.work_id}_parsed.json")
+
+    def _embeddings_path(self) -> str:
+        return os.path.join(DATA_DIR, f"{self.work_id}_embeddings.npy")
+
     def _load_data(self):
-        with open(DATA_PATH, "r", encoding="utf-8") as f:
+        with open(self._data_path(), "r", encoding="utf-8") as f:
             data = json.load(f)
         self.chunks = data["chunks"]
         self.chapters = data["chapters"]
 
-        if os.path.exists(EMBEDDINGS_PATH):
-            self.embeddings = np.load(EMBEDDINGS_PATH)
+        emb_path = self._embeddings_path()
+        if os.path.exists(emb_path):
+            self.embeddings = np.load(emb_path)
         else:
             self.embeddings = self._build_embeddings()
 
     def _build_embeddings(self) -> np.ndarray:
-        print(f"Building embeddings for {len(self.chunks)} chunks...")
+        print(f"Building embeddings for {self.work_id} ({len(self.chunks)} chunks)...")
         texts = [c["text"][:2000] for c in self.chunks]
 
         all_embeddings = []
@@ -39,8 +46,8 @@ class RAGSearch:
             all_embeddings.append(response.data[0].embedding)
 
         embeddings = np.array(all_embeddings, dtype=np.float32)
-        np.save(EMBEDDINGS_PATH, embeddings)
-        print(f"Embeddings saved to {EMBEDDINGS_PATH}")
+        np.save(self._embeddings_path(), embeddings)
+        print(f"Embeddings saved to {self._embeddings_path()}")
         return embeddings
 
     def _get_embedding(self, text: str) -> np.ndarray:
